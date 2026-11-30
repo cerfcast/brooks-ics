@@ -37,7 +37,7 @@
                                                         "synthetic": {
                                                             "generic-metadata-type": "MI.SyntheticResponse",
                                                             "generic-metadata-value": {
-                                                                "body": "\"Value of variable set using MI.SetVariable in HMD: \" . string(var^testing)",
+                                                                "body": "\"Value of variable set using MI.SetVariable in HMD: \" . string(var.testing)",
                                                                 "body-is-expression": true,
                                                                 "response-status": "200"
                                                             }

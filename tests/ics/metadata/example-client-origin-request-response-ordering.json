@@ -58,7 +58,7 @@
                                                                         "generic-metadata-type": "MI.Header",
                                                                         "generic-metadata-value": {
                                                                             "name": "client-request-request-xform-new-later-removed",
-                                                                            "value": "req^uri^path",
+                                                                            "value": "req.uri.path",
                                                                             "value-is-expression": true
                                                                         }
                                                                     },
@@ -66,7 +66,7 @@
                                                                         "generic-metadata-type": "MI.Header",
                                                                         "generic-metadata-value": {
                                                                             "name": "client-request-request-xform-new",
-                                                                            "value": "req^uri^path",
+                                                                            "value": "req.uri.path",
                                                                             "value-is-expression": true
                                                                         }
                                                                     }
@@ -89,7 +89,7 @@
                                                                         "generic-metadata-type": "MI.Header",
                                                                         "generic-metadata-value": {
                                                                             "name": "client-request-response-xform-new",
-                                                                            "value": "req^uri^path",
+                                                                            "value": "req.uri.path",
                                                                             "value-is-expression": true
                                                                         }
                                                                     }
@@ -151,7 +151,7 @@
                                                                         "generic-metadata-type": "MI.Header",
                                                                         "generic-metadata-value": {
                                                                             "name": "origin-request-request-xform-new",
-                                                                            "value": "req^uri^path",
+                                                                            "value": "req.uri.path",
                                                                             "value-is-expression": true
                                                                         }
                                                                     }
@@ -171,7 +171,7 @@
                                                                         "generic-metadata-type": "MI.Header",
                                                                         "generic-metadata-value": {
                                                                             "name": "origin-request-response-xform-new",
-                                                                            "value": "req^uri^path",
+                                                                            "value": "req.uri.path",
                                                                             "value-is-expression": true
                                                                         }
                                                                     },
@@ -179,7 +179,7 @@
                                                                         "generic-metadata-type": "MI.Header",
                                                                         "generic-metadata-value": {
                                                                             "name": "origin-request-response-xform-new-later-removed",
-                                                                            "value": "req^uri^path",
+                                                                            "value": "req.uri.path",
                                                                             "value-is-expression": true
                                                                         }
                                                                     }
