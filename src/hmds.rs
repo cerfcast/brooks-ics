@@ -33,7 +33,9 @@ use brooks_lib::{
     cdni::{self, imd::spec::TypedHostMetadata, logging::record::LogRecord},
     hmds::{
         ExpirableJsonValue,
-        logging::{feed::Feed, session::AddSessionRecord},
+        logging::{
+            feed::{LoggingFeedFormat::Atom, LoggingFeedGenerate, LoggingFeedable},
+        },
     },
 };
 use chrono::{DateTime, Duration, Utc};
@@ -54,16 +56,16 @@ use tokio::{
     net::{UnixListener, UnixStream},
 };
 
-use crate::logger::LoggingInterfaceImpl;
+use crate::logger::LoggingInterfaceLogger;
 
 pub type Hmds = (DateTime<Utc>, TypedHostMetadata<()>);
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct HmdsWebConfiguration {
     ip: IpAddr,
     port: u16,
     hmds: Arc<Mutex<HashMap<String, Hmds>>>,
-    log_session: LoggingInterfaceImpl,
+    log_session: Arc<dyn LoggingInterfaceLogger<actix_web::Error>>,
     timeout: Duration,
 }
 
@@ -71,7 +73,7 @@ pub struct HmdsWebConfiguration {
 #[derive(Clone)]
 pub struct HmdsDomainConfiguration {
     hmds: Arc<Mutex<HashMap<String, Hmds>>>,
-    log_session: LoggingInterfaceImpl,
+    log_session: Arc<dyn LoggingInterfaceLogger<actix_web::Error>>,
     server_path: ClioPath,
     user: Option<String>,
     group: Option<String>,
@@ -188,8 +190,7 @@ async fn plog_handler(
     let llog: LogRecord = TryInto::<LogRecord>::try_into(body.0).map_err(std::io::Error::other)?;
     info!("HMDS log: {llog:?}");
 
-    let mut log_session = data.log_session.log_session.lock().unwrap();
-    log_session
+    data.log_session
         .add_record(llog)
         .map_err(|e| actix_web::error::InternalError::new(e, StatusCode::INTERNAL_SERVER_ERROR))?;
 
@@ -200,7 +201,7 @@ async fn plog_handler(
 
 #[get("/atom/")]
 async fn atom_handler(data: web::Data<HmdsWebConfiguration>) -> HttpResponse {
-    match data.log_session.feed() {
+    match (&*data.log_session as &dyn LoggingFeedable<actix_web::error::Error>).feed(Atom) {
         Err(e) => HttpResponse::InternalServerError().body(e.to_string()),
         Ok(atom) => HttpResponse::Ok()
             .content_type(ContentType::xml())
@@ -230,7 +231,7 @@ pub async fn server(
     timeout: Duration,
     #[cfg(feature = "domain")] user: Option<String>,
     #[cfg(feature = "domain")] group: Option<String>,
-    logging: LoggingInterfaceImpl,
+    logging: Arc<dyn LoggingInterfaceLogger<actix_web::error::Error>>,
 ) -> io::Result<()> {
     let metadata: HashMap<String, (DateTime<Utc>, TypedHostMetadata<()>)> = HashMap::new();
     let metadata = Arc::new(Mutex::new(metadata));
@@ -448,8 +449,7 @@ pub async fn do_domain_hmds(
             info!("HMDS log: {log:?}");
 
             {
-                let mut log_session = config.log_session.log_session.lock().unwrap();
-                if let Err(e) = log_session.add_record(log) {
+                if let Err(e) = config.log_session.add_record(log) {
                     error!(
                         "There was an error adding a log record to the current logging session: {e}"
                     );

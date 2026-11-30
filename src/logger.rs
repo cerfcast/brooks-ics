@@ -18,24 +18,46 @@
 use std::{
     io,
     sync::{Arc, Mutex},
+    thread,
 };
 
 use awc::http::StatusCode;
-use brooks_lib::hmds::{
-    self,
-    logging::{
+use brooks_lib::{
+    cdni::logging::record::LogRecord,
+    hmds::{
         self,
-        feed::{AtomEntry, AtomHeader, Atomic},
-        format::{Format::CdniLf1, LoggingSerializable},
-        supported::LiRecord,
+        logging::{
+            self,
+            feed::{LoggingFeed, LoggingFeedEntry, LoggingFeedable},
+            format::{Format::CdniLf1, LoggingSerializable},
+            session::AddSessionRecord,
+            supported::LiRecord,
+        },
     },
 };
+
 use chrono::Utc;
 use log::{debug, info};
-use tokio::time::sleep;
+use tokio_util::sync::CancellationToken;
+
+// TODO: Use.
+pub trait LoggingInterfaceLoggerGenerator {
+    type Error;
+    fn name(&self) -> String;
+    fn configure<E>(
+        &self,
+        configuration: &str,
+    ) -> Result<Box<dyn LoggingInterfaceLogger<E>>, Self::Error>;
+}
+
+pub trait LoggingInterfaceLogger<E>: LoggingFeedable<E> + Send + Sync {
+    fn add_record(&self, log: LogRecord) -> Result<(), E>;
+    fn log(&self, id: String) -> Result<String, E>;
+    fn run(&self, canceller: CancellationToken) -> io::Result<()>;
+}
 
 #[derive(Debug, Clone)]
-pub struct LoggingInterfaceImpl {
+pub struct LoggingInterfaceInMemory {
     pub interval: std::time::Duration,
     pub last_gen: Arc<Mutex<chrono::DateTime<Utc>>>,
     pub max_archived_spans: usize,
@@ -43,8 +65,16 @@ pub struct LoggingInterfaceImpl {
     pub spans: Arc<Mutex<Vec<hmds::logging::session::Span<LiRecord>>>>,
 }
 
-impl LoggingInterfaceImpl {
-    pub fn log(&self, id: String) -> actix_web::Result<String> {
+impl LoggingInterfaceLogger<actix_web::error::Error> for LoggingInterfaceInMemory {
+    fn add_record(&self, log: LogRecord) -> Result<(), actix_web::error::Error> {
+        let mut log_session = self.log_session.lock().unwrap();
+        log_session.add_record(log).map_err(|e| {
+            actix_web::error::InternalError::new(e.to_string(), StatusCode::INTERNAL_SERVER_ERROR)
+                .into()
+        })
+    }
+
+    fn log(&self, id: String) -> Result<String, actix_web::error::Error> {
         let id = id.parse::<usize>().map_err(|e| {
             actix_web::error::InternalError::new(e.to_string(), StatusCode::INTERNAL_SERVER_ERROR)
         })?;
@@ -56,16 +86,24 @@ impl LoggingInterfaceImpl {
             StatusCode::INTERNAL_SERVER_ERROR,
         ))?;
 
-        Ok(session.serialize(span, CdniLf1).map_err(|e| {
+        session.serialize(span, CdniLf1).map_err(|e| {
             actix_web::error::InternalError::new(e.to_string(), StatusCode::INTERNAL_SERVER_ERROR)
-        })?)
+                .into()
+        })
     }
 
-    pub async fn run(&self) -> io::Result<()> {
+    fn run(&self, canceller: CancellationToken) -> io::Result<()> {
         loop {
-            info!("Logging Interface Implementation: Preparing to sleep");
-            sleep(self.interval).await;
+            if canceller.is_cancelled() {
+                info!("Logging Interface Implementation: Shutting down.");
+                return Ok(());
+            }
 
+            info!(
+                "Logging Interface Implementation: Preparing to sleep for {}",
+                self.interval.as_secs()
+            );
+            thread::sleep(self.interval);
             debug!("Logging Interface Implementation: Archiving active span ...");
             let archived_span_ct = {
                 let mut spans = self.spans.lock().unwrap();
@@ -99,10 +137,8 @@ impl LoggingInterfaceImpl {
     }
 }
 
-impl Atomic for LoggingInterfaceImpl {
-    type Error = logging::error::Error;
-
-    fn atomic(&self) -> Result<(AtomHeader, Vec<AtomEntry>), Self::Error> {
+impl<E> LoggingFeedable<E> for LoggingInterfaceInMemory {
+    fn metadata(&self) -> Result<(LoggingFeed, Vec<LoggingFeedEntry>), E> {
         let (last_gen, uuid, generator, author) = {
             let log_session = self.log_session.lock().unwrap();
             let last_gen = self.last_gen.lock().unwrap();
@@ -114,7 +150,7 @@ impl Atomic for LoggingInterfaceImpl {
             )
         };
 
-        let header = AtomHeader {
+        let header = LoggingFeed {
             title: "Title".to_string(),
             updated: last_gen,
             uuid: uuid.unwrap_or_default(),
@@ -125,13 +161,13 @@ impl Atomic for LoggingInterfaceImpl {
             author: author.unwrap_or("Unknown Author".to_string()),
         };
 
-        let mut entries: Vec<AtomEntry> = vec![];
+        let mut entries: Vec<LoggingFeedEntry> = vec![];
         let spans = {
             let spans = self.spans.lock().unwrap();
             spans.clone()
         };
         for (i, entry) in spans.iter().enumerate() {
-            let atom_entry = AtomEntry {
+            let atom_entry = LoggingFeedEntry {
                 title: "Entry title.".to_string(),
                 id: uuid.unwrap_or_default(),
                 updated: entry.stop.unwrap_or(last_gen),

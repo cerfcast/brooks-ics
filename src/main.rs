@@ -38,7 +38,8 @@ use brooks_lib::hmds::logging::session::Span;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
-use crate::logger::LoggingInterfaceImpl;
+use crate::logger::{LoggingInterfaceInMemory, LoggingInterfaceLogger};
+use tokio_util::sync::CancellationToken;
 
 mod echo;
 mod hmds;
@@ -151,7 +152,7 @@ enum Commands {
 #[derive(Debug)]
 pub enum AppError {
     CliError(Box<dyn std::error::Error>),
-    IcsError(std::io::Error),
+    IcsError(Box<dyn std::error::Error>),
     EchoError(std::io::Error),
     ProxyError(std::io::Error),
 }
@@ -244,23 +245,43 @@ async fn main() {
             };
             ls.metadata.uuid = Some(uuid::Uuid::from_bytes(rand::random()));
 
-            let lii = LoggingInterfaceImpl {
+            let lii = Arc::new(LoggingInterfaceInMemory {
                 last_gen: Arc::new(Mutex::new(chrono::Utc::now())),
                 max_archived_spans: 5,
                 interval: std::time::Duration::from_secs(10),
                 log_session: Arc::new(Mutex::new(ls)),
                 spans: Arc::new(Mutex::new(vec![])),
+            });
+
+            let hmds_lii = lii.clone();
+            let lii_runner_canceller = CancellationToken::new();
+            let lii_runner_canceller_cancelled = lii_runner_canceller.clone();
+            let lii_runner = tokio::spawn(async move {
+                lii.run(lii_runner_canceller_cancelled)
+            });
+            let server_result = match tokio::spawn(async move {
+                tokio::select! {
+                        _ = tokio::signal::ctrl_c() => {
+                            Ok(())
+                        },
+                        result = hmds::server(ip, port, path, timeout, user, group, hmds_lii) => result,
+                }
+            })
+            .await
+            {
+                Ok(ics_result) => ics_result.map_err(|e| AppError::IcsError(e.into())),
+                Err(spawn_error) => Err(AppError::IcsError(spawn_error.into())),
             };
 
-            match tokio::spawn(async move {
-                tokio::select! {
-                    _ = tokio::signal::ctrl_c() => Ok(()),
-                    result = hmds::server(ip, port, path, timeout, user, group, lii.clone()) => result,
-                    result = lii.run() => result,
-            }}).await {
-                Ok(ics_result) => ics_result.map_err(AppError::IcsError),
-                Err(spawn_error) => Err(AppError::IcsError(spawn_error.into())),
-            }
+            lii_runner_canceller.cancel();
+            info!("Attempting to stop the logging interface ... this may take some time.");
+            let lii_result = lii_runner.await.map_err(|e| {
+                AppError::IcsError(format!("Could not stop the logging interface: {e}").into())
+            })?.map_err(|e| AppError::IcsError(e.into()));
+
+            info!("The logging interface has been stopped.");
+
+            server_result.and(lii_result)
         }
         #[cfg(not(feature = "domain"))]
         Commands::Hmds {
@@ -291,28 +312,43 @@ async fn main() {
             };
             ls.metadata.uuid = Some(uuid::Uuid::from_bytes(rand::random()));
 
-            let lii = LoggingInterfaceImpl {
+            let lii = Arc::new(LoggingInterfaceInMemory {
                 last_gen: Arc::new(Mutex::new(chrono::Utc::now())),
                 max_archived_spans: 5,
                 interval: std::time::Duration::from_secs(10),
                 log_session: Arc::new(Mutex::new(ls)),
                 spans: Arc::new(Mutex::new(vec![])),
-            };
+            });
 
-            match tokio::spawn(async move {
+            let hmds_lii = lii.clone();
+            let lii_runner_canceller = CancellationToken::new();
+            let lii_runner_canceller_cancelled = lii_runner_canceller.clone();
+            let lii_runner = tokio::spawn(async move {
+                lii.run(lii_runner_canceller_cancelled)
+            });
+            let server_result = match tokio::spawn(async move {
                 tokio::select! {
                         _ = tokio::signal::ctrl_c() => {
                             Ok(())
                         },
-                        result = hmds::server(ip, port, timeout, lii.clone()) => result,
-                        result = lii.run() => result,
+                        result = hmds::server(ip, port, timeout, hmds_lii) => result,
                 }
             })
             .await
             {
-                Ok(ics_result) => ics_result.map_err(AppError::IcsError),
+                Ok(ics_result) => ics_result.map_err(|e| AppError::IcsError(e.into())),
                 Err(spawn_error) => Err(AppError::IcsError(spawn_error.into())),
-            }
+            };
+
+            lii_runner_canceller.cancel();
+            info!("Attempting to stop the logging interface ... this may take some time.");
+            let lii_result = lii_runner.await.map_err(|e| {
+                AppError::IcsError(format!("Could not stop the logging interface: {e}").into())
+            })?.map_err(|e| AppError::IcsError(e.into()));
+
+            info!("The logging interface has been stopped.");
+
+            server_result.and(lii_result)
         }
     })().await;
 
