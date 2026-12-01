@@ -1,0 +1,80 @@
+{
+    "generic-metadata-type": "MI.HostMetadata",
+    "generic-metadata-value": {
+        "metadata": [
+            {
+                "generic-metadata-type": "MI.SourceMetadata",
+                "generic-metadata-value": {
+                    "sources": [
+                        {
+                            "endpoints": [
+                                "cnn.com:443",
+                                "cnn.com"
+                            ],
+                            "protocol": "http/1.1"
+                        },
+                        {
+                            "endpoints": [
+                                "nytimes.com"
+                            ],
+                            "protocol": "http/1.1"
+                        }
+                    ]
+                }
+            },
+            {
+                "generic-metadata-type": "MI.ClientRequestStage",
+                "generic-metadata-value": {
+                    "match-groups": [
+                        {
+                            "generic-metadata-type": "MI.MatchGroup",
+                            "generic-metadata-value": {
+                                "if-rule": {
+                                    "generic-metadata-type": "MI.StageRules",
+                                    "generic-metadata-value": {
+                                        "match": {
+                                            "generic-metadata-type": "MI.ExpressionMatch",
+                                            "generic-metadata-value": {
+                                                "expression": "true"
+                                            }
+                                        },
+                                        "stage-metadata": {
+                                            "generic-metadata-type": "MI.StageMetadata",
+                                            "generic-metadata-value": {
+                                                "generic-metadata": [],
+                                                "request-transform": {
+                                                    "generic-metadata-type": "MI.RequestTransform",
+                                                    "generic-metadata-value": {
+                                                        "uri": "https://www.cnn.com",
+                                                        "header-transform": {
+                                                            "generic-metadata-type": "MI.HeaderTransform",
+                                                            "generic-metadata-value": {
+                                                                "delete": [
+                                                                    "host"
+                                                                ],
+                                                                "add": [
+                                                                    {
+                                                                        "generic-metadata-type": "MI.Header",
+                                                                        "generic-metadata-value": {
+                                                                            "name": "host",
+                                                                            "value": "www.cnn.com",
+                                                                            "value-is-expression": false
+                                                                        }
+                                                                    }
+                                                                ]
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+}

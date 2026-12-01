@@ -31,6 +31,24 @@ On a dCDN that handles a request for `example.com` and uses the structural
 metadata from `cnn-https-source.json` to guide its generation of a response, the
 contents of CNN.com should be returned.
 
+### `cnn-https-source-host.json`
+
+This CDNI structural metadata file uses metadata objects from the Processing
+Stages draft in order to specify that the request be rewritten to serve content
+from CNN.com -- but with a twist. The MI.Source values contain a mix of valid
+and invalid values, making this metadata file good for testing error handling.
+
+Use
+[`put-altavista-to-cnn-https-source-host.curl`](./put-altavista-to-cnn-https-source-host.curl)
+to add this metadata to the ICS running locally and associate it with the
+`altavista.com` host.
+
+On a dCDN that handles a request for `altavista.com` and uses the structural
+metadata from `cnn-https-source-host.json` to guide its generation of a response,
+one of the endpoints in one of the sources will be selected at random. Only if
+the `cnn.com:443` endpoint is selected will the contents of CNN.com be returned.
+When the other two possibilities are selected, an error will be returned.
+
 ### `example-client-origin-request-response-ordering.json`
 
 This CDNI structural metadata file uses metadata objects from the Processing
