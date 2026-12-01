@@ -33,9 +33,7 @@ use brooks_lib::{
     cdni::{self, imd::spec::TypedHostMetadata, logging::record::LogRecord},
     hmds::{
         ExpirableJsonValue,
-        logging::{
-            feed::{LoggingFeedFormat::Atom, LoggingFeedGenerate, LoggingFeedable},
-        },
+        logging::feed::{LoggingFeedFormat::Atom, LoggingFeedGenerate, LoggingFeedable},
     },
 };
 use chrono::{DateTime, Duration, Utc};
@@ -56,7 +54,7 @@ use tokio::{
     net::{UnixListener, UnixStream},
 };
 
-use crate::logger::LoggingInterfaceLogger;
+use crate::logger::interface::LoggingInterfaceLogger;
 
 pub type Hmds = (DateTime<Utc>, TypedHostMetadata<()>);
 

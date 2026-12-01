@@ -17,8 +17,8 @@
 
 use std::{
     io,
+    pin::Pin,
     sync::{Arc, Mutex},
-    thread,
 };
 
 use awc::http::StatusCode;
@@ -38,23 +38,9 @@ use brooks_lib::{
 
 use chrono::Utc;
 use log::{debug, info};
-use tokio_util::sync::CancellationToken;
+use tokio::time::sleep;
 
-// TODO: Use.
-pub trait LoggingInterfaceLoggerGenerator {
-    type Error;
-    fn name(&self) -> String;
-    fn configure<E>(
-        &self,
-        configuration: &str,
-    ) -> Result<Box<dyn LoggingInterfaceLogger<E>>, Self::Error>;
-}
-
-pub trait LoggingInterfaceLogger<E>: LoggingFeedable<E> + Send + Sync {
-    fn add_record(&self, log: LogRecord) -> Result<(), E>;
-    fn log(&self, id: String) -> Result<String, E>;
-    fn run(&self, canceller: CancellationToken) -> io::Result<()>;
-}
+use crate::logger::interface::LoggingInterfaceLogger;
 
 #[derive(Debug, Clone)]
 pub struct LoggingInterfaceInMemory {
@@ -92,48 +78,46 @@ impl LoggingInterfaceLogger<actix_web::error::Error> for LoggingInterfaceInMemor
         })
     }
 
-    fn run(&self, canceller: CancellationToken) -> io::Result<()> {
-        loop {
-            if canceller.is_cancelled() {
-                info!("Logging Interface Implementation: Shutting down.");
-                return Ok(());
-            }
-
-            info!(
-                "Logging Interface Implementation: Preparing to sleep for {}",
-                self.interval.as_secs()
-            );
-            thread::sleep(self.interval);
-            debug!("Logging Interface Implementation: Archiving active span ...");
-            let archived_span_ct = {
-                let mut spans = self.spans.lock().unwrap();
-                let mut current_session = self.log_session.lock().unwrap();
-                let mut last_gen = self.last_gen.lock().unwrap();
-
-                let mut finished_span = current_session.current_span.clone();
-                finished_span.stop = Some(chrono::Utc::now());
-                spans.push(finished_span);
-
-                let result = spans.len();
-
-                current_session.current_span = logging::session::Span {
-                    start: chrono::Utc::now(),
-                    stop: None,
-                    records: vec![],
+    fn run(&self) -> Pin<Box<dyn Future<Output = io::Result<()>> + Send>> {
+        let s = self.clone();
+        Box::pin(async move {
+            loop {
+                info!(
+                    "Logging Interface Implementation: Preparing to sleep for {}",
+                    s.interval.as_secs()
+                );
+                sleep(s.interval).await;
+                debug!("Logging Interface Implementation: Archiving active span ...");
+                let archived_span_ct = {
+                    let mut spans = s.spans.lock().unwrap();
+                    let mut current_session = s.log_session.lock().unwrap();
+                    let mut last_gen = s.last_gen.lock().unwrap();
+        
+                    let mut finished_span = current_session.current_span.clone();
+                    finished_span.stop = Some(chrono::Utc::now());
+                    spans.push(finished_span);
+        
+                    let result = spans.len();
+        
+                    current_session.current_span = logging::session::Span {
+                        start: chrono::Utc::now(),
+                        stop: None,
+                        records: vec![],
+                    };
+        
+                    if result > s.max_archived_spans {
+                        // If there are more than the max spans, drop the oldest.
+                        spans.remove(0);
+                    }
+        
+                    *last_gen = chrono::Utc::now();
+                    result
                 };
-
-                if result > self.max_archived_spans {
-                    // If there are more than the max spans, drop the oldest.
-                    spans.remove(0);
-                }
-
-                *last_gen = chrono::Utc::now();
-                result
-            };
-            debug!(
-                "Logging Interface Implementation: Done Archiving active span (archived span count: {archived_span_ct}"
-            );
-        }
+                debug!(
+                    "Logging Interface Implementation: Done Archiving active span (archived span count: {archived_span_ct}"
+                );
+            }
+        }.into_future())
     }
 }
 
