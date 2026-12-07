@@ -21,7 +21,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use awc::http::StatusCode;
 use brooks_lib::{
     cdni::logging::record::LogRecord,
     hmds::{
@@ -31,16 +30,20 @@ use brooks_lib::{
             feed::{LoggingFeed, LoggingFeedEntry, LoggingFeedable},
             format::{Format::CdniLf1, LoggingSerializable},
             session::AddSessionRecord,
-            supported::LiRecord,
+            supported::{LiRecord, LiSession},
         },
     },
 };
 
 use chrono::Utc;
-use log::{debug, info};
+use log::{debug, info, warn};
 use tokio::time::sleep;
 
-use crate::logger::interface::LoggingInterfaceLogger;
+use crate::logger::{
+    builder::{self, Error, LoggerBuilder},
+    config::UserConfiguration,
+    interface::{self, LoggingInterfaceLogger},
+};
 
 #[derive(Debug, Clone)]
 pub struct LoggingInterfaceInMemory {
@@ -51,30 +54,38 @@ pub struct LoggingInterfaceInMemory {
     pub spans: Arc<Mutex<Vec<hmds::logging::session::Span<LiRecord>>>>,
 }
 
-impl LoggingInterfaceLogger<actix_web::error::Error> for LoggingInterfaceInMemory {
-    fn add_record(&self, log: LogRecord) -> Result<(), actix_web::error::Error> {
-        let mut log_session = self.log_session.lock().unwrap();
-        log_session.add_record(log).map_err(|e| {
-            actix_web::error::InternalError::new(e.to_string(), StatusCode::INTERNAL_SERVER_ERROR)
-                .into()
+impl LoggingInterfaceLogger for LoggingInterfaceInMemory {
+    fn add_record(
+        &self,
+        log: LogRecord,
+    ) -> Pin<Box<dyn Future<Output = Result<(), interface::Error>>>> {
+        let s = self.clone();
+        Box::pin(async move {
+            let mut log_session = s.log_session.lock().unwrap();
+            log_session
+                .add_record(log)
+                .map_err(|e| interface::Error::Log(e.into()))
         })
     }
 
-    fn log(&self, id: String) -> Result<String, actix_web::error::Error> {
-        let id = id.parse::<usize>().map_err(|e| {
-            actix_web::error::InternalError::new(e.to_string(), StatusCode::INTERNAL_SERVER_ERROR)
-        })?;
+    fn log(&self, id: String) -> Pin<Box<dyn Future<Output = Result<String, interface::Error>>>> {
+        let s = self.clone();
+        Box::pin(async move {
+            let id = id.parse::<usize>().map_err(|e| {
+                interface::Error::Configuration(format!("Invalid log id {id}: {e}").into())
+            })?;
 
-        let session = self.log_session.lock().unwrap();
-        let spans = self.spans.lock().unwrap();
-        let span = spans.get(id).ok_or(actix_web::error::InternalError::new(
-            format!("Invalid log id {}", id),
-            StatusCode::INTERNAL_SERVER_ERROR,
-        ))?;
+            let session = s.log_session.lock().unwrap();
+            let spans = s.spans.lock().unwrap();
+            let span = spans.get(id).ok_or(interface::Error::Configuration(
+                format!("Invalid log id {id}").into(),
+            ))?;
 
-        session.serialize(span, CdniLf1).map_err(|e| {
-            actix_web::error::InternalError::new(e.to_string(), StatusCode::INTERNAL_SERVER_ERROR)
-                .into()
+            session.serialize(span, CdniLf1).map_err(|e| {
+                interface::Error::Configuration(
+                    format!("Could not serialize span {span:?}: {e}").into(),
+                )
+            })
         })
     }
 
@@ -163,5 +174,67 @@ impl<E> LoggingFeedable<E> for LoggingInterfaceInMemory {
         }
 
         Ok((header, entries))
+    }
+}
+
+pub struct InMemoryLoggerBuilder {}
+
+impl LoggerBuilder for InMemoryLoggerBuilder {
+    fn build(
+        &self,
+        session: LiSession,
+        config: &UserConfiguration,
+    ) -> Pin<Box<dyn Future<Output = Result<Arc<dyn LoggingInterfaceLogger>, Error>> + Send>> {
+        let config = config.clone();
+        Box::pin(async move {
+            let params = ["archive_count", "interval"];
+
+            config.only(&params).iter().for_each(|extra_param| {
+                warn!("{extra_param} is not a parameter for the In-Memory logger; skipping")
+            });
+
+            // Defaults
+            let mut archive_count = 5usize;
+            let mut interval = std::time::Duration::from_secs(10);
+
+            if let Some(config) = &config.config {
+                if let Some(a) = config.get("archive_count") {
+                    archive_count = a.as_integer().ok_or(builder::Error::BadConfiguration(
+                        format!("{a} could not be parsed as an integer.").into(),
+                    ))? as usize;
+                } else {
+                    warn!(
+                        "No configuration options given for archive_count for In-Memory logger; using default of {archive_count}"
+                    )
+                }
+
+                if let Some(a) = config.get("interval") {
+                    interval = std::time::Duration::from_secs(
+                        a.as_integer().ok_or(builder::Error::BadConfiguration(
+                            format!("{a} could not be parsed as an integer number of seconds.")
+                                .into(),
+                        ))? as u64,
+                    );
+                } else {
+                    warn!(
+                        "No configuration options given for interval for In-Memory logger; using default of {interval:?}"
+                    )
+                }
+            } else {
+                warn!("No configuration options given for In-Memory logger; using defaults")
+            }
+
+            Ok(Arc::new(LoggingInterfaceInMemory {
+                last_gen: Arc::new(Mutex::new(chrono::Utc::now())),
+                max_archived_spans: archive_count,
+                interval,
+                log_session: Arc::new(Mutex::new(session)),
+                spans: Arc::new(Mutex::new(vec![])),
+            }) as Arc<dyn LoggingInterfaceLogger>)
+        })
+    }
+
+    fn name(&self) -> String {
+        "InMemory".to_string()
     }
 }

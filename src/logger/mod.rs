@@ -17,4 +17,9 @@
 
 pub mod interface;
 
+pub mod builder;
+pub mod config;
 pub mod memory;
+
+#[cfg(feature = "sqlite")]
+pub mod sqlite;

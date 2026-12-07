@@ -19,14 +19,19 @@ insta-cmd = "0.6.0"
 log = { version = "0.4.34", features = ["std"] }
 serde = "1.0.228"
 serde_json = "1.0.150"
-tokio = {version = "1.53.1", features = ["rt", "macros"] }
+tokio = {version = "1.53.1", features = ["full"] }
 url = "2.5.8"
 
 brooks-lib = { path = "lib", default-features = false, features = ["dcdn"] }
 uuid = "1.29.2"
 rand = "0.10.3"
 pwd-grp = { version = "1.0.2", optional = true }
+toml = { version = "1.2.3", features = ["serde"] }
+
+
+turso = { version = "0.4.3", optional = true }
 
 [features]
+sqlite = ["dep:turso"]
 domain = ["dep:pwd-grp"]
 default = []

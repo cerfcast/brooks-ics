@@ -15,12 +15,28 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-use std::{io, pin::Pin};
+use std::{fmt::Display, io, pin::Pin};
 
 use brooks_lib::{cdni::logging::record::LogRecord, hmds::logging::feed::LoggingFeedable};
 
-pub trait LoggingInterfaceLogger<E>: LoggingFeedable<E> + Send + Sync {
-    fn add_record(&self, log: LogRecord) -> Result<(), E>;
-    fn log(&self, id: String) -> Result<String, E>;
+#[derive(Debug)]
+pub enum Error {
+    Configuration(Box<dyn std::error::Error>),
+    Log(Box<dyn std::error::Error>),
+}
+
+impl Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Configuration(error) => write!(f, "Configuration error: {error}"),
+            Error::Log(error) => write!(f, "Logging error: {error}"),
+        }
+    }
+}
+impl std::error::Error for Error {}
+
+pub trait LoggingInterfaceLogger: LoggingFeedable<Error> + Send + Sync {
+    fn add_record(&self, log: LogRecord) -> Pin<Box<dyn Future<Output = Result<(), Error>>>>;
+    fn log(&self, id: String) -> Pin<Box<dyn Future<Output = Result<String, Error>>>>;
     fn run(&self) -> Pin<Box<dyn Future<Output = io::Result<()>> + Send>>;
 }

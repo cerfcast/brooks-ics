@@ -38,10 +38,9 @@ mod cli_tests {
     #[test]
     fn hmds_ics_bad_ip_address() {
         apply_binary_name_filters!();
-        assert_cmd_snapshot!(
-            Command::new(get_cargo_bin("brooks-ics"))
-                .args(["hmds", "--ip", ".0.0.0", "--port", "8081",])
-        );
+        assert_cmd_snapshot!(Command::new(get_cargo_bin("brooks-ics")).args([
+            "hmds", "--logger", "InMemory", "--ip", ".0.0.0", "--port", "8081",
+        ]));
     }
 
     #[cfg(feature = "domain")]
@@ -64,6 +63,8 @@ mod cli_tests {
         apply_binary_name_filters!();
         assert_cmd_snapshot!(Command::new(get_cargo_bin("brooks-ics")).args([
             "hmds",
+            "--logger",
+            "InMemory",
             "--port",
             "8081",
             "--timeout",
@@ -79,10 +80,12 @@ mod cli_tests {
         apply_binary_name_filters!();
         assert_cmd_snapshot!(Command::new(get_cargo_bin("brooks-ics")).args([
             "hmds",
+            "--logger",
+            "InMemory",
             "--port",
             "8081",
             "--timeout",
-            "25s",
+            "25",
             "--path",
             "/tmp/todo-use-actual-unique-value",
             "--user",
