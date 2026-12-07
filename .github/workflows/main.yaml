@@ -3,6 +3,24 @@ on: [push, pull_request]
 name: Continuous Integration
 
 jobs:
+  ics-tests-unix-sqlite-logger:
+    name: ICS Tests (UNIX, sqlite Logger)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v2
+        with:
+          submodules: true
+      - run: cargo build -F sqlite
+      - run: cargo test -F sqlite
+  ics-tests-windows-sqlite-logger:
+    name: ICS Tests (Windows, sqlite Logger)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v2
+        with:
+          submodules: true
+      - run: cargo build -F sqlite
+      - run: cargo test -F sqlite
   ics-tests-unix-domain:
     name: ICS Tests (UNIX, Domain)
     runs-on: ubuntu-latest
