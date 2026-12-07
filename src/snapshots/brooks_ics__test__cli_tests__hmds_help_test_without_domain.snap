@@ -15,7 +15,9 @@ Options:
       --ip <IP>            [default: 127.0.0.1]
       --port <PORT>        [default: 8080]
       --origin <ORIGIN>    
-      --timeout <TIMEOUT>  [default: 300s]
+      --logger <LOGGER>    
+      --config <CONFIG>    
+      --timeout <TIMEOUT>  [default: 300]
   -h, --help               Print help
 
 ----- stderr -----

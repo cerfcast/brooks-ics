@@ -4,6 +4,8 @@ info:
   program: brooks-ics
   args:
     - hmds
+    - "--logger"
+    - InMemory
     - "--port"
     - "8081"
     - "--timeout"
@@ -18,6 +20,6 @@ exit_code: 2
 ----- stderr -----
 error: unexpected argument '--user' found
 
-Usage: [BROOKS_ICS] hmds --port <PORT> --timeout <TIMEOUT>
+Usage: [BROOKS_ICS] hmds --logger <LOGGER> --port <PORT> --timeout <TIMEOUT>
 
 For more information, try '--help'.

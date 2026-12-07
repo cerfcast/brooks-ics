@@ -4,10 +4,14 @@ info:
   program: brooks-ics
   args:
     - hmds
+    - "--logger"
+    - InMemory
     - "--port"
     - "8081"
     - "--timeout"
-    - 25s
+    - "25"
+    - "--path"
+    - /tmp/todo-use-actual-unique-value
     - "--user"
     - testing_user
 ---
@@ -26,6 +30,7 @@ Commands:
 Options:
       --debug...             
       --log-file <LOG_FILE>  
+      --dry-run              
   -h, --help                 Print help
 
 

@@ -17,8 +17,10 @@
 
 use std::{
     collections::HashMap,
-    io,
+    fs::OpenOptions,
+    io::{self, Read},
     net::IpAddr,
+    path::Path,
     sync::{Arc, Mutex},
 };
 
@@ -36,7 +38,7 @@ use brooks_lib::{
         logging::feed::{LoggingFeedFormat::Atom, LoggingFeedGenerate, LoggingFeedable},
     },
 };
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 
 #[cfg(feature = "domain")]
 use log::error;
@@ -45,16 +47,94 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[cfg(feature = "domain")]
-use clio::ClioPath;
-#[cfg(feature = "domain")]
-use std::{fs, path::Path};
+use std::{fs, path::PathBuf};
 #[cfg(feature = "domain")]
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream},
 };
 
-use crate::logger::interface::LoggingInterfaceLogger;
+#[cfg(not(feature = "domain"))]
+use crate::common::never_ready;
+
+use crate::{
+    common::Timeout,
+    logger::{
+        self,
+        interface::{self, LoggingInterfaceLogger},
+    },
+};
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct HmdsUserConfigurationGeneral {
+    pub timeout: Option<Timeout>,
+    pub origin: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct HmdsUserConfigurationIcsHttp {
+    pub ip: Option<String>,
+    pub port: Option<u16>,
+}
+
+#[cfg(feature = "domain")]
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct HmdsUserConfigurationIcsDomain {
+    pub path: Option<PathBuf>,
+    pub user: Option<String>,
+    pub group: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct HmdsUserConfiguration {
+    pub general: Option<HmdsUserConfigurationGeneral>,
+    pub ics_http: Option<HmdsUserConfigurationIcsHttp>,
+    #[cfg(feature = "domain")]
+    pub ics_domain: Option<HmdsUserConfigurationIcsDomain>,
+
+    pub logger: Option<logger::config::UserConfiguration>,
+}
+
+impl HmdsUserConfiguration {
+    /// Attempt to read a [`HmdsUserConfiguration`] from the contents of `p`.
+    pub fn new(p: &Path) -> Result<Self, std::io::Error> {
+        let mut file = OpenOptions::new().read(true).open(p)?;
+
+        let mut config_file_contents: Vec<u8> = vec![];
+        file.read_to_end(&mut config_file_contents)?;
+
+        let config_file_contents =
+            String::from_utf8(config_file_contents).map_err(std::io::Error::other)?;
+        let config_file_contents = config_file_contents
+            .parse::<toml::Table>()
+            .map_err(std::io::Error::other)?;
+
+        let mut config = HmdsUserConfiguration::default();
+
+        if let Some(general_table) = config_file_contents.get("general") {
+            config.general =
+                Some(toml::Value::try_into(general_table.clone()).map_err(std::io::Error::other)?);
+        }
+
+        if let Some(ics_http) = config_file_contents.get("http") {
+            config.ics_http =
+                Some(toml::Value::try_into(ics_http.clone()).map_err(std::io::Error::other)?);
+        }
+
+        #[cfg(feature = "domain")]
+        if let Some(ics_domain) = config_file_contents.get("domain") {
+            config.ics_domain =
+                Some(toml::Value::try_into(ics_domain.clone()).map_err(std::io::Error::other)?);
+        }
+
+        if let Some(logger_table) = config_file_contents.get("logger") {
+            config.logger =
+                Some(toml::Value::try_into(logger_table.clone()).map_err(std::io::Error::other)?);
+        };
+
+        Ok(config)
+    }
+}
 
 pub type Hmds = (DateTime<Utc>, TypedHostMetadata<()>);
 
@@ -63,16 +143,16 @@ pub struct HmdsWebConfiguration {
     ip: IpAddr,
     port: u16,
     hmds: Arc<Mutex<HashMap<String, Hmds>>>,
-    log_session: Arc<dyn LoggingInterfaceLogger<actix_web::Error>>,
-    timeout: Duration,
+    log_session: Arc<dyn LoggingInterfaceLogger>,
+    timeout: Timeout,
 }
 
 #[cfg(feature = "domain")]
 #[derive(Clone)]
 pub struct HmdsDomainConfiguration {
     hmds: Arc<Mutex<HashMap<String, Hmds>>>,
-    log_session: Arc<dyn LoggingInterfaceLogger<actix_web::Error>>,
-    server_path: ClioPath,
+    log_session: Arc<dyn LoggingInterfaceLogger>,
+    server_path: PathBuf,
     user: Option<String>,
     group: Option<String>,
 }
@@ -80,7 +160,7 @@ pub struct HmdsDomainConfiguration {
 #[cfg(feature = "domain")]
 impl Drop for HmdsDomainConfiguration {
     fn drop(&mut self) {
-        if let Err(e) = fs::remove_file(self.server_path.path()) {
+        if let Err(e) = fs::remove_file(self.server_path.as_path()) {
             error!("There was an error removing the domain socket: {e}")
         } else {
             debug!("Domain socket was removed safely.")
@@ -127,7 +207,7 @@ async fn add_hmd(
         .lock()
         .map_err(|e| actix_web::error::ErrorInternalServerError(e.to_string()))?;
 
-    let expiry = Utc::now() + data.timeout;
+    let expiry = Utc::now() + Into::<chrono::Duration>::into(&data.timeout);
 
     let response = serde_json::to_string(&ExpirableJsonValue {
         expiry,
@@ -190,6 +270,7 @@ async fn plog_handler(
 
     data.log_session
         .add_record(llog)
+        .await
         .map_err(|e| actix_web::error::InternalError::new(e, StatusCode::INTERNAL_SERVER_ERROR))?;
 
     debug!("Successfully logged a record over HTTP.");
@@ -199,7 +280,7 @@ async fn plog_handler(
 
 #[get("/atom/")]
 async fn atom_handler(data: web::Data<HmdsWebConfiguration>) -> HttpResponse {
-    match (&*data.log_session as &dyn LoggingFeedable<actix_web::error::Error>).feed(Atom) {
+    match (&*data.log_session as &dyn LoggingFeedable<interface::Error>).feed(Atom) {
         Err(e) => HttpResponse::InternalServerError().body(e.to_string()),
         Ok(atom) => HttpResponse::Ok()
             .content_type(ContentType::xml())
@@ -213,7 +294,7 @@ async fn log_handler(
     data: web::Data<HmdsWebConfiguration>,
 ) -> HttpResponse {
     let log_id = path.into_inner();
-    match data.log_session.log(log_id) {
+    match data.log_session.log(log_id).await {
         Err(e) => HttpResponse::InternalServerError().body(e.to_string()),
         Ok(latom) => HttpResponse::Ok()
             .content_type(ContentType::plaintext())
@@ -225,11 +306,11 @@ async fn log_handler(
 pub async fn server(
     ip: IpAddr,
     port: u16,
-    #[cfg(feature = "domain")] path: ClioPath,
-    timeout: Duration,
+    #[cfg(feature = "domain")] path: &Path,
+    timeout: Timeout,
     #[cfg(feature = "domain")] user: Option<String>,
     #[cfg(feature = "domain")] group: Option<String>,
-    logging: Arc<dyn LoggingInterfaceLogger<actix_web::error::Error>>,
+    logging: Arc<dyn LoggingInterfaceLogger>,
 ) -> io::Result<()> {
     let metadata: HashMap<String, (DateTime<Utc>, TypedHostMetadata<()>)> = HashMap::new();
     let metadata = Arc::new(Mutex::new(metadata));
@@ -245,7 +326,7 @@ pub async fn server(
     #[cfg(feature = "domain")]
     let domain_configuration = HmdsDomainConfiguration {
         hmds: metadata.clone(),
-        server_path: path.clone(),
+        server_path: path.to_owned(),
         log_session: logging.clone(),
         user: user.clone(),
         group: group.clone(),
@@ -253,8 +334,7 @@ pub async fn server(
     #[cfg(not(feature = "domain"))]
     let domain_configuration = HmdsDomainConfiguration {};
 
-    let result = tokio::spawn(async move {
-        tokio::select! {
+    let result = tokio::select! {
             result = domain_hmds(domain_configuration) => result,
             result = {
                 info!("About to start HTTP HMDS server on http://{ip}:{port}/");
@@ -276,11 +356,9 @@ pub async fn server(
                 .bind((web_configuration.ip, web_configuration.port))?
                 .run()
             } => result,
-        }
-    })
-    .await;
+    };
 
-    result?
+    result
 }
 
 #[cfg(feature = "domain")]
@@ -336,7 +414,7 @@ async fn read_entire(s: &mut UnixStream, d: &mut [u8]) -> io::Result<usize> {
 #[cfg(feature = "domain")]
 pub async fn domain_hmds(config: HmdsDomainConfiguration) -> io::Result<()> {
     let server_path = &config.server_path;
-    let socket = UnixListener::bind(server_path.path())?;
+    let socket = UnixListener::bind(server_path.as_path())?;
 
     #[cfg(feature = "domain")]
     {
@@ -360,7 +438,7 @@ pub async fn domain_hmds(config: HmdsDomainConfiguration) -> io::Result<()> {
         } else {
             None
         };
-        std::os::unix::fs::chown(server_path.path(), user, group)?;
+        std::os::unix::fs::chown(server_path.as_path(), user, group)?;
     }
 
     #[cfg(not(feature = "domain"))]
@@ -372,7 +450,7 @@ pub async fn domain_hmds(config: HmdsDomainConfiguration) -> io::Result<()> {
         }
     }
 
-    info!("Listening for HMDS queries on UNIX domain socket at {server_path}");
+    info!("Listening for HMDS queries on UNIX domain socket at {server_path:?}");
     loop {
         // Wait for the socket to be readable
         let (client, _) = socket.accept().await?;
@@ -447,7 +525,7 @@ pub async fn do_domain_hmds(
             info!("HMDS log: {log:?}");
 
             {
-                if let Err(e) = config.log_session.add_record(log) {
+                if let Err(e) = config.log_session.add_record(log).await {
                     error!(
                         "There was an error adding a log record to the current logging session: {e}"
                     );
@@ -458,24 +536,6 @@ pub async fn do_domain_hmds(
         }
     }
     Ok(())
-}
-
-#[cfg(not(feature = "domain"))]
-mod never_ready {
-    use std::{
-        io,
-        pin::Pin,
-        task::{Context, Poll},
-    };
-    pub(crate) struct NeverReady {}
-
-    impl Future for NeverReady {
-        type Output = io::Result<()>;
-
-        fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
-            Poll::Pending
-        }
-    }
 }
 
 #[cfg(not(feature = "domain"))]

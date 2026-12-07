@@ -24,6 +24,7 @@ Commands:
 Options:
       --debug...             
       --log-file <LOG_FILE>  
+      --dry-run              
   -h, --help                 Print help
 
 

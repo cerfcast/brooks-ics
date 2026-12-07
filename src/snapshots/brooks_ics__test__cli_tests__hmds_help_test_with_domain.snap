@@ -15,8 +15,10 @@ Options:
       --ip <IP>            [default: 127.0.0.1]
       --port <PORT>        [default: 8080]
       --origin <ORIGIN>    
+      --logger <LOGGER>    
+      --config <CONFIG>    
       --path <PATH>        [default: /tmp/brooks/server]
-      --timeout <TIMEOUT>  [default: 300s]
+      --timeout <TIMEOUT>  [default: 300]
       --user <USER>        
       --group <GROUP>      
   -h, --help               Print help
