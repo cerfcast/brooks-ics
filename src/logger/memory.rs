@@ -103,24 +103,24 @@ impl LoggingInterfaceLogger for LoggingInterfaceInMemory {
                     let mut spans = s.spans.lock().unwrap();
                     let mut current_session = s.log_session.lock().unwrap();
                     let mut last_gen = s.last_gen.lock().unwrap();
-        
+
                     let mut finished_span = current_session.current_span.clone();
                     finished_span.stop = Some(chrono::Utc::now());
                     spans.push(finished_span);
-        
+
                     let result = spans.len();
-        
+
                     current_session.current_span = logging::session::Span {
                         start: chrono::Utc::now(),
                         stop: None,
                         records: vec![],
                     };
-        
+
                     if result > s.max_archived_spans {
                         // If there are more than the max spans, drop the oldest.
                         spans.remove(0);
                     }
-        
+
                     *last_gen = chrono::Utc::now();
                     result
                 };
