@@ -94,11 +94,11 @@ impl LoggingInterfaceLogger for LoggingInterfaceInMemory {
         Box::pin(async move {
             loop {
                 info!(
-                    "Logging Interface Implementation: Preparing to sleep for {}",
+                    "InMemory Logger: Preparing to sleep for {}",
                     s.interval.as_secs()
                 );
                 sleep(s.interval).await;
-                debug!("Logging Interface Implementation: Archiving active span ...");
+                debug!("InMemory Logger: Archiving active span ...");
                 let archived_span_ct = {
                     let mut spans = s.spans.lock().unwrap();
                     let mut current_session = s.log_session.lock().unwrap();
@@ -125,7 +125,7 @@ impl LoggingInterfaceLogger for LoggingInterfaceInMemory {
                     result
                 };
                 debug!(
-                    "Logging Interface Implementation: Done Archiving active span (archived span count: {archived_span_ct}"
+                    "InMemory Logger: Done Archiving active span (archived span count: {archived_span_ct})"
                 );
             }
         }.into_future())
@@ -151,7 +151,7 @@ impl<E> LoggingFeedable<E> for LoggingInterfaceInMemory {
             uuid: uuid.unwrap_or_default(),
             generator: logging::feed::GeneratorId {
                 version: "1".to_string(),
-                name: generator.unwrap_or("Unknown Generator".to_string()),
+                name: generator.unwrap_or("InMemory Logger".to_string()),
             },
             author: author.unwrap_or("Unknown Author".to_string()),
         };
@@ -190,7 +190,7 @@ impl LoggerBuilder for InMemoryLoggerBuilder {
             let params = ["archive_count", "interval"];
 
             config.only(&params).iter().for_each(|extra_param| {
-                warn!("{extra_param} is not a parameter for the In-Memory logger; skipping")
+                warn!("{extra_param} is not a parameter for the InMemory logger; skipping")
             });
 
             // Defaults
@@ -204,7 +204,7 @@ impl LoggerBuilder for InMemoryLoggerBuilder {
                     ))? as usize;
                 } else {
                     warn!(
-                        "No configuration options given for archive_count for In-Memory logger; using default of {archive_count}"
+                        "No configuration options given for archive_count for InMemory logger; using default of {archive_count}"
                     )
                 }
 
@@ -217,11 +217,11 @@ impl LoggerBuilder for InMemoryLoggerBuilder {
                     );
                 } else {
                     warn!(
-                        "No configuration options given for interval for In-Memory logger; using default of {interval:?}"
+                        "No configuration options given for interval for InMemory logger; using default of {interval:?}"
                     )
                 }
             } else {
-                warn!("No configuration options given for In-Memory logger; using defaults")
+                warn!("No configuration options given for InMemory logger; using defaults")
             }
 
             Ok(Arc::new(LoggingInterfaceInMemory {
