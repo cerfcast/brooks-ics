@@ -29,8 +29,9 @@ use brooks_lib::{
         logging::{
             self,
             feed::{LoggingFeed, LoggingFeedEntry, LoggingFeedable},
+            format::{LogRecordDescribableRaw, LogRecordRawFieldType},
             session::AddSessionRecord,
-            supported::LiSession,
+            supported::{LiRecord, LiSession},
         },
     },
 };
@@ -59,14 +60,32 @@ async fn establish_connection(path: &Path) -> Result<Connection, std::io::Error>
     .map_err(std::io::Error::other)?;
     let conn = db.connect().map_err(std::io::Error::other)?;
 
-    // Create a table
+    // Generate table column spec from the LiRecord.
+    let table_column_spec = LiRecord::introspect()
+        .iter()
+        .map(|(name, ty)| {
+            let ty = match ty {
+                LogRecordRawFieldType::Bool => "bit",
+                LogRecordRawFieldType::Float => "float",
+                LogRecordRawFieldType::Date => "date",
+                LogRecordRawFieldType::Time => "time",
+                LogRecordRawFieldType::String => "text",
+                LogRecordRawFieldType::Unsigned => "int",
+            };
+
+            format!("{name} {ty}")
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+
+    // Create a table from that spec, if necessary.
     conn.execute(
-        r#"CREATE TABLE IF NOT EXISTS logs (
+        format!(
+            "CREATE TABLE IF NOT EXISTS logs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            protocol TEXT,
-            method TEXT,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        )"#,
+            {table_column_spec}
+        )"
+        ),
         (),
     )
     .await
@@ -139,7 +158,7 @@ impl<E> LoggingFeedable<E> for LoggingInterfaceSqlite {
             uuid: uuid.unwrap_or_default(),
             generator: logging::feed::GeneratorId {
                 version: "1".to_string(),
-                name: generator.unwrap_or("Unknown Generator".to_string()),
+                name: generator.unwrap_or("Sqlite Logger".to_string()),
             },
             author: author.unwrap_or("Unknown Author".to_string()),
         };
@@ -179,22 +198,45 @@ impl LoggingInterfaceLogger for LoggingInterfaceSqlite {
 
             let conn = s.connection.lock().unwrap();
 
-            let protocol: String = log
-                .protocol
-                .map(|p| format!("{p:?}"))
-                .unwrap_or("N/A".to_string());
-            let method: String = log
-                .cs_method
-                .map(|p| p.to_string())
-                .unwrap_or("N/A".to_string());
-
-            // TODO: Continue
+            let li_record =
+                TryInto::<LiRecord>::try_into(&log).map_err(|e| interface::Error::Log(e.into()))?;
 
             let log_rows_added = conn
                 .execute(
-                    "INSERT INTO logs (protocol, method) VALUES (?1, ?2)",
-                    [protocol, method],
-                )
+                    r#"INSERT INTO logs (date,
+                        time,
+                        time_taken,
+                        c_groupid,
+                        s_ip,
+                        s_port,
+                        s_hostname,
+                        s_ccid,
+                        s_sid,
+                        u_uri,
+                        cs_uri,
+                        cs_method,
+                        sc_status,
+                        sc_total_bytes,
+                        sc_entity_bytes,
+                        sc_cached) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"#,
+                [
+                    Some(li_record.datetime.date_naive().to_string()),
+                    Some(li_record.datetime.time().to_string()),
+                    Some(li_record.time_taken.as_secs_f64().to_string()),
+                    Some(li_record.c_groupid.to_string()),
+                    li_record.s_ip.map(|ip| ip.to_string()),
+                    li_record.s_port.map(|f| f.to_string()),
+                    li_record.s_hostname.map(|f| f.to_string()),
+                    li_record.s_ccid.map(|f| f.to_string()),
+                    li_record.s_sid.map(|f| f.to_string()),
+                    Some(li_record.u_uri.to_string()),
+                    li_record.cs_uri.map(|f| f.to_string()),
+                    Some(li_record.cs_method.to_string()),
+                    Some(li_record.sc_status.to_string()),
+                    Some(li_record.sc_total_bytes.to_string()),
+                    li_record.sc_entity_bytes.map(|f| f.to_string()),
+                    li_record.sc_cached.map(|f| f.to_string()),
+                ])
                 .await
                 .map_err(|e| interface::Error::Log(Box::new(e)))?;
 
