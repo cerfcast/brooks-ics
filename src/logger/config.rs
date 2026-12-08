@@ -23,6 +23,7 @@ pub struct UserConfiguration {
     pub config: Option<toml::Table>,
 }
 
+#[allow(unused)]
 impl UserConfiguration {
     /// Warn if there are more than the `fields` in this configuration.
     pub fn only(&self, fields: &[&str]) -> Vec<String> {
@@ -35,5 +36,125 @@ impl UserConfiguration {
         } else {
             vec![]
         }
+    }
+
+    /// Error if there are missing required `fields` in this configuration.
+    pub fn missing(&self, fields: &[&str]) -> Vec<String> {
+        if let Some(config) = &self.config {
+            fields
+                .iter()
+                .filter(|p| !config.contains_key(&p.to_string()))
+                .map(|f| f.to_string())
+                .collect()
+        } else {
+            fields.iter().map(|f| f.to_string()).collect()
+        }
+    }
+}
+
+#[cfg(test)]
+mod test_user_configuration {
+    use crate::logger::config::UserConfiguration;
+
+    #[test]
+    fn test_only_simple() {
+        let minimum_required = ["a"];
+
+        let mut table = toml::Table::new();
+        table.insert("a".to_string(), toml::Value::Integer(1));
+        table.insert("d".to_string(), toml::Value::Integer(1));
+
+        let user_config = UserConfiguration {
+            name: "Testing".to_string(),
+            config: Some(table),
+        };
+
+        assert_eq!(user_config.only(&minimum_required), ["d".to_string()])
+    }
+
+    #[test]
+    fn test_only_none() {
+        let minimum_required = ["a", "b"];
+
+        let mut table = toml::Table::new();
+        table.insert("a".to_string(), toml::Value::Integer(1));
+        table.insert("b".to_string(), toml::Value::Integer(1));
+
+        let user_config = UserConfiguration {
+            name: "Testing".to_string(),
+            config: Some(table),
+        };
+
+        assert_eq!(user_config.only(&minimum_required).len(), 0)
+    }
+
+    #[test]
+    fn test_only_all() {
+        let minimum_required = ["a", "b"];
+
+        let mut table = toml::Table::new();
+        table.insert("c".to_string(), toml::Value::Integer(1));
+        table.insert("d".to_string(), toml::Value::Integer(1));
+
+        let user_config = UserConfiguration {
+            name: "Testing".to_string(),
+            config: Some(table),
+        };
+
+        assert_eq!(
+            user_config.only(&minimum_required),
+            ["c".to_string(), "d".to_string()]
+        )
+    }
+
+    #[test]
+    fn test_missing_simple() {
+        let required = ["a", "b"];
+
+        let mut table = toml::Table::new();
+        table.insert("a".to_string(), toml::Value::Integer(1));
+        table.insert("d".to_string(), toml::Value::Integer(1));
+
+        let user_config = UserConfiguration {
+            name: "Testing".to_string(),
+            config: Some(table),
+        };
+
+        assert_eq!(user_config.missing(&required), ["b".to_string()])
+    }
+
+    #[test]
+    fn test_missing_none() {
+        let required = ["a", "b"];
+
+        let mut table = toml::Table::new();
+        table.insert("a".to_string(), toml::Value::Integer(1));
+        table.insert("b".to_string(), toml::Value::Integer(1));
+
+        let user_config = UserConfiguration {
+            name: "Testing".to_string(),
+            config: Some(table),
+        };
+
+        assert_eq!(user_config.missing(&required).len(), 0)
+    }
+
+    #[test]
+    fn test_missing_all() {
+        let required = ["a", "b"];
+
+        let mut table = toml::Table::new();
+        table.insert("c".to_string(), toml::Value::Integer(1));
+        table.insert("d".to_string(), toml::Value::Integer(1));
+
+        let user_config = UserConfiguration {
+            name: "Testing".to_string(),
+            config: Some(table),
+        };
+
+        assert_eq!(
+            user_config.missing(&required),
+            ["a".to_string(), "b".to_string()]
+        )
     }
 }
