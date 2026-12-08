@@ -45,15 +45,16 @@ impl Display for Error {
 
 impl std::error::Error for Error {}
 
+pub type FutureResult =
+    Pin<Box<dyn Future<Output = Result<Arc<dyn LoggingInterfaceLogger>, Error>> + Send>>;
+
+/// Those types that can build something that implements [`LoggingInterfaceLogger`] implement this trait.
 pub trait LoggerBuilder {
     fn name(&self) -> String;
-    fn build(
-        &self,
-        session: LiSession,
-        config: &UserConfiguration,
-    ) -> Pin<Box<dyn Future<Output = Result<Arc<dyn LoggingInterfaceLogger>, Error>> + Send>>;
+    fn build(&self, session: LiSession, config: &UserConfiguration) -> FutureResult;
 }
 
+/// Mediator of creation of the logger requested by the user through CLI/config configuration.
 pub struct Builder {
     builders: HashMap<String, Box<dyn LoggerBuilder>>,
 }
