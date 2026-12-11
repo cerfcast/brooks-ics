@@ -32,7 +32,7 @@ use brooks_lib::hmds::{HmdsConfiguration, HmdsServerConfiguration};
 use brooks_lib::logging::LogLevel::Debug;
 use brooks_lib::logging::{LogMsgFormatter, LogMsgs};
 use brooks_lib::mel::interpreter::builtins::builtin_builtin_function_interpreters;
-use brooks_lib::mel::interpreter::values::TypedValue;
+use brooks_lib::mel::interpreter::values::Value;
 use log::Level::Trace;
 use log::{info, log};
 
@@ -161,8 +161,8 @@ async fn index(
 
     let processing_result = match tokio::runtime::Handle::current()
         .spawn_blocking(move || {
-            let scopes: Scopes<TypedValue> = (&builtin_builtin_function_interpreters()
-                + &Scope::<TypedValue>::try_from(&http_request)
+            let scopes: Scopes<Value> = (&builtin_builtin_function_interpreters()
+                + &Scope::<Value>::try_from(&http_request)
                     .expect("Could not get scope from request"))
                 .into();
 
